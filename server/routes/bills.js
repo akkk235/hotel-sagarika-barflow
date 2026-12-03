@@ -3,6 +3,7 @@ import { db } from '../db.js';
 import { authenticate, manager, requireRole, verifyOwnerPin } from '../auth.js';
 import { HttpError, today, toInt, money } from '../util.js';
 import { createBill, billWithItems, voidBill, deleteBill, dashboardSummary } from '../billing.js';
+import { editBill, billEdits } from '../bill-edit.js';
 
 const router = express.Router();
 const owner = requireRole('owner');
@@ -114,6 +115,15 @@ router.get('/:id', authenticate, (req, res) => {
   const bill = billWithItems(Number(req.params.id));
   if (!bill) throw new HttpError(404, 'Bill not found');
   res.json({ bill });
+});
+
+// Permanent edit history: the original lines and totals are never overwritten.
+router.get('/:id/edits', authenticate, manager, (req, res) => {
+  res.json({ edits: billEdits(req.params.id) });
+});
+
+router.patch('/:id/edit', authenticate, manager, (req, res) => {
+  res.json(editBill(req.params.id, req.user, req.body || {}));
 });
 
 router.post('/:id/void', authenticate, manager, (req, res) => {
