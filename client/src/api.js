@@ -161,3 +161,23 @@ export async function flushQueue() {
   queueWrite(remaining);
   return { synced: syncedUuids.size, failed: failedByUuid.size };
 }
+
+/** Printer, receipt-format and bill-edit endpoints. */
+export const Printers = {
+  list: () => api('/printers'),
+  create: (body) => api('/printers', { method: 'POST', body }),
+  update: (id, body) => api(`/printers/${id}`, { method: 'PATCH', body }),
+  remove: (id) => api(`/printers/${id}`, { method: 'DELETE' }),
+  setDefault: (id) => api(`/printers/${id}/default`, { method: 'POST' }),
+  test: (id) => api(`/printers/${id}/test`, { method: 'POST' }),
+  testPrint: (id) => api(`/printers/${id}/test-print`, { method: 'POST' }),
+  status: (id, body) => api(`/printers/${id}/status`, { method: 'POST', body }),
+  receipt: (billId, copy) => api(`/printers/receipt/${billId}?copy=${encodeURIComponent(copy || 'original')}`),
+  print: (body) => api('/printers/print', { method: 'POST', body }),
+  reportJob: (body) => api('/printers/jobs', { method: 'POST', body }),
+  jobs: (billId) => api(`/printers/jobs${billId ? `?bill_id=${billId}` : ''}`),
+  getFormat: () => api('/printers/format'),
+  saveFormat: (format) => api('/printers/format', { method: 'PUT', body: { format } }),
+  editBill: (id, body) => api(`/bills/${id}/edit`, { method: 'PATCH', body }),
+  billEdits: (id) => api(`/bills/${id}/edits`),
+};
