@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { api, getToken } from '../api.js';
-import { buildReceiptHtml, printReceiptHtml } from '../receipt.js';
+import { api, getToken, Printers } from '../api.js';
+import { printBill } from '../printer.js';
 
 const money = (n) => `₹${(Number(n) || 0).toFixed(2)}`;
 const todayStr = () => new Date().toISOString().slice(0, 10);
@@ -90,6 +90,24 @@ export default function Reports({ notify, online, user }) {
   const [error, setError] = useState('');
   const [cachedAt, setCachedAt] = useState(null);
   const [bill, setBill] = useState(null);
+  const [editItems, setEditItems] = useState([]);
+  const [editReason, setEditReason] = useState('');
+  const [editBusy, setEditBusy] = useState(false);
+
+  // Seed the editor whenever a different bill is opened.
+  useEffect(() => {
+    const target = bill?.bill || bill;
+    setEditItems(
+      (target?.items || []).map((it) => ({
+        id: it.id,
+        name: it.product_name || it.name,
+        variant: it.variant_label || '',
+        qty: it.qty,
+        unit_price: it.unit_price,
+      })),
+    );
+    setEditReason('');
+  }, [bill]);
   const [catalogue, setCatalogue] = useState({ products: [], categories: [], staff: [] });
   const [compare, setCompare] = useState({
     from_a: prevMonth().from,
@@ -339,14 +357,39 @@ export default function Reports({ notify, online, user }) {
     if (isOwner || isManager) loadDeletions();
   }, [loadDeletions, isOwner, isManager]);
 
-  async function reprint(id) {
+  async function reprint(id, copy = 'duplicate') {
     try {
-      const res = await api(`/bills/${id}`);
-      const printable = res.bill || res;
-      printReceiptHtml(buildReceiptHtml(printable, res.settings || {}, { duplicate: true }));
-      notify('Duplicate receipt sent to the print dialog', 'ok');
+      // Prefer the saved default printer; fall back to the browser print dialog.
+      const list = await Printers.list().catch(() => null);
+      const printer = (list?.printers || []).find((p) => p.is_default && p.is_active) || null;
+      const result = await printBill({ billId: id, copy, printer, settings: {} });
+      notify(result.message, result.ok ? 'ok' : 'error');
     } catch (err) {
       notify(err.message, 'error');
+    }
+  }
+
+  async function saveBillEdit() {
+    const target = bill?.bill || bill;
+    if (!target?.id) return;
+    if (!editReason.trim()) {
+      notify('Give a reason so the edit is traceable', 'error');
+      return;
+    }
+    setEditBusy(true);
+    try {
+      await Printers.editBill(target.id, {
+        items: editItems.map((it) => ({ id: it.id, qty: Number(it.qty) })),
+        reason: editReason.trim(),
+      });
+      notify(`Bill ${target.bill_no} updated — stock and totals reconciled`, 'ok');
+      setBill(null);
+      load();
+      loadDeletions();
+    } catch (err) {
+      notify(err.message, 'error');
+    } finally {
+      setEditBusy(false);
     }
   }
 
@@ -644,7 +687,8 @@ export default function Reports({ notify, online, user }) {
                     <td>{d.deleted_by_name || '—'}</td>
                     <td>{d.reason || '—'}</td>
                     <td>
-                      <button type="button" className="link" onClick={() => reprint(d.bill_id || d.id)}>Duplicate</button>
+                      <button type="button" className="link" onClick={() => reprint(d.bill_id || d.id, 'duplicate')}>Duplicate</button>{' '}
+                      <button type="button" className="link" onClick={() => reprint(d.bill_id || d.id, 'cancelled')}>Cancelled</button>
                     </td>
                   </tr>
                 ))}
@@ -708,6 +752,69 @@ export default function Reports({ notify, online, user }) {
               </table>
             </div>
             <p className="total-line">Total <strong>{money(bill.bill?.total ?? bill.total)}</strong></p>
+
+            <div className="report-actions">
+              <button type="button" className="btn ghost" onClick={() => reprint(bill.bill?.id || bill.id, 'duplicate')}>
+                Print duplicate
+              </button>
+              {bill.bill?.status === 'void' || bill.bill?.deleted_at ? (
+                <button type="button" className="btn ghost" onClick={() => reprint(bill.bill?.id || bill.id, 'cancelled')}>
+                  Print cancelled copy
+                </button>
+              ) : null}
+            </div>
+
+            {canEditBill && !bill.bill?.deleted_at ? (
+              <div className="bill-edit">
+                <h3>Edit bill</h3>
+                <p className="tiny muted">
+                  Quantities are re-priced and stock is reconciled by the difference only. The previous version, who
+                  changed it and when are kept in the audit trail.
+                </p>
+                <div className="table-wrap">
+                  <table className="report-table">
+                    <thead>
+                      <tr>
+                        <th>Item</th>
+                        <th>Qty</th>
+                        <th>Rate</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {editItems.map((it, index) => (
+                        <tr key={it.id || index}>
+                          <td>
+                            {it.name}
+                            {it.variant ? ` · ${it.variant}` : ''}
+                          </td>
+                          <td>
+                            <input
+                              type="number"
+                              min={0}
+                              step="0.01"
+                              value={it.qty}
+                              style={{ width: 90 }}
+                              onChange={(e) => {
+                                const qty = e.target.value;
+                                setEditItems((list) => list.map((row, i) => (i === index ? { ...row, qty } : row)));
+                              }}
+                            />
+                          </td>
+                          <td>{money(it.unit_price)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <label>
+                  Reason for edit (required)
+                  <input value={editReason} onChange={(e) => setEditReason(e.target.value)} placeholder="e.g. quantity corrected at the table" />
+                </label>
+                <button type="button" className="btn primary" disabled={editBusy} onClick={saveBillEdit}>
+                  {editBusy ? 'Saving…' : 'Save edit'}
+                </button>
+              </div>
+            ) : null}
           </div>
         </div>
       ) : null}
