@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
-import { api, enqueue, uuid } from '../api.js';
+import React, { useEffect, useMemo, useState } from 'react';
+import { api, enqueue, uuid, Printers } from '../api.js';
 import { buildReceiptHtml, printReceiptHtml } from '../receipt.js';
+import { printBill as dispatchPrint } from '../printer.js';
 
 const money = (n) => `₹${(Number(n) || 0).toFixed(2)}`;
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -34,6 +35,25 @@ export default function Billing({ data, settings, user, online, notify, refresh,
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState(null);
   const [printing, setPrinting] = useState(false);
+  const [printers, setPrinters] = useState([]);
+
+  // The till always prints to the saved default printer, whoever is signed in.
+  useEffect(() => {
+    let alive = true;
+    Printers.list()
+      .then((res) => {
+        if (alive) setPrinters(res.printers || []);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const defaultPrinter = useMemo(
+    () => printers.find((p) => p.is_default && p.is_active) || null,
+    [printers],
+  );
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -239,21 +259,31 @@ export default function Billing({ data, settings, user, online, notify, refresh,
    * 58 mm receipt through the browser print dialog: works with a thermal printer
    * driver or any normal printer, and never closes the bill screen.
    */
-  function printReceipt(bill, duplicate) {
+  async function printReceipt(bill, copy = 'original') {
     setPrinting(true);
-    let ok = false;
     try {
-      ok = printReceiptHtml(buildReceiptHtml(bill, settings || {}, { duplicate }));
+      // Saved bills go straight to the configured printer (Wi-Fi or Bluetooth).
+      if (bill?.id && defaultPrinter) {
+        const result = await dispatchPrint({ billId: bill.id, copy, printer: defaultPrinter, settings: settings || {} });
+        notify(result.message, result.ok ? 'ok' : 'error');
+        return result.ok;
+      }
+      const ok = printReceiptHtml(buildReceiptHtml(bill, settings || {}, { copy }));
+      notify(
+        ok
+          ? defaultPrinter
+            ? 'Receipt sent to the browser print dialog'
+            : 'No printer configured — the receipt opened in the browser print dialog. Add a printer in Settings → Printer settings.'
+          : 'The browser blocked printing. Allow pop-ups for this site, then press PRINT RECEIPT again.',
+        ok ? 'ok' : 'error',
+      );
+      return ok;
+    } catch (err) {
+      notify(err.message, 'error');
+      return false;
     } finally {
       setPrinting(false);
     }
-    notify(
-      ok
-        ? 'Receipt sent to the print dialog — choose your 58 mm thermal printer'
-        : 'The browser blocked printing. Allow pop-ups for this site, then press PRINT RECEIPT again.',
-      ok ? 'ok' : 'error',
-    );
-    return ok;
   }
 
   function resetAfterSale() {
@@ -707,20 +737,34 @@ export default function Billing({ data, settings, user, online, notify, refresh,
                 This bill is stored on this device and will be uploaded when the connection returns.
               </p>
             ) : null}
+            <p className="tiny muted">
+              {defaultPrinter
+                ? `Printer: ${defaultPrinter.name} (${defaultPrinter.connection === 'wifi' ? `${defaultPrinter.host}:${defaultPrinter.port}` : 'Bluetooth'})`
+                : 'No printer configured — receipts open in the browser print dialog.'}
+            </p>
             <div className="row" style={{ gap: 8 }}>
               <button
                 className="btn btn-primary"
                 type="button"
                 style={{ flex: 1 }}
                 disabled={printing}
-                onClick={() => printReceipt(receipt, false)}
+                onClick={() => printReceipt(receipt, 'original')}
               >
-                PRINT RECEIPT
+                {printing ? 'PRINTING…' : 'PRINT RECEIPT'}
               </button>
-              <button className="btn" type="button" style={{ flex: 1 }} onClick={() => setSheet(null)}>
-                New bill
+              <button
+                className="btn"
+                type="button"
+                style={{ flex: 1 }}
+                disabled={printing || !receipt?.id}
+                onClick={() => printReceipt(receipt, 'duplicate')}
+              >
+                DUPLICATE
               </button>
             </div>
+            <button className="btn ghost" type="button" onClick={() => setSheet(null)}>
+              New bill
+            </button>
           </div>
         </div>
       ) : null}
