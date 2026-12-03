@@ -306,12 +306,11 @@ export function recordJob({ bill, printer, copy, status, message, bytes, via, us
 
 export function listJobs({ billId, limit = 25 } = {}) {
   const take = Math.min(200, Math.max(1, Number(limit) || 25));
-  if (billId) {
-    return db
-      .prepare('SELECT * FROM print_jobs WHERE bill_id = ? ORDER BY id DESC LIMIT ?')
-      .all(Number(billId), take);
-  }
-  return db.prepare('SELECT * FROM print_jobs ORDER BY id DESC LIMIT ?').all(take);
+  const rows = billId
+    ? db.prepare('SELECT * FROM print_jobs WHERE bill_id = ? ORDER BY id DESC LIMIT ?').all(Number(billId), take)
+    : db.prepare('SELECT * FROM print_jobs ORDER BY id DESC LIMIT ?').all(take);
+  // `copy` is the friendly name used by the API and the print history screen.
+  return rows.map((row) => ({ ...row, copy: row.copy_type || 'original' }));
 }
 
 /**
