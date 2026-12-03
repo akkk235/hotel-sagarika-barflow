@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api, getToken } from '../api.js';
+import PrinterSettings from '../components/PrinterSettings.jsx';
 
 const bytes = (n) =>
   n == null ? '—' : n >= 1048576 ? `${(n / 1048576).toFixed(2)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
@@ -46,16 +47,20 @@ export default function Settings({ user, notify }) {
 
   if (!isAdmin) {
     return (
-      <div className="page">
+      <div className="page settings-page">
         <header className="page-head">
-          <h1>Settings</h1>
+          <div>
+            <h1>Settings</h1>
+            <p className="muted">Printer settings · user accounts and permissions are Admin only</p>
+          </div>
         </header>
         <section className="report-card">
           <p className="note warn">
-            Settings and user management are available to the Admin login only. Ask the Admin to change accounts,
-            passwords or permissions.
+            User accounts, passwords and permissions are available to the Admin login only. Managers can still
+            configure printers and the receipt layout below.
           </p>
         </section>
+        <PrinterSettings notify={notify} canEdit />
       </div>
     );
   }
@@ -214,6 +219,8 @@ export default function Settings({ user, notify }) {
           </button>
         </div>
       </section>
+
+      <PrinterSettings notify={notify} canEdit />
 
       <section className="report-card">
         <h2>Add a staff account</h2>
