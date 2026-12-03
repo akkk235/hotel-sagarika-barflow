@@ -22,9 +22,11 @@ const base = `http://0.0.0.0:${server.address().port}`;
  * A stand-in for a Wi-Fi thermal printer: it just accepts the TCP connection
  * and keeps every byte the app sends, exactly like a real raw-print port 9100.
  */
-const received = [];
+const connections = [];
 const mockPrinter = net.createServer((socket) => {
-  socket.on('data', (chunk) => received.push(chunk));
+  const chunks = [];
+  connections.push(chunks);
+  socket.on('data', (chunk) => chunks.push(chunk));
   socket.on('error', () => {});
 });
 mockPrinter.listen(0, '0.0.0.0');
@@ -32,7 +34,27 @@ await new Promise((resolve) => mockPrinter.once('listening', resolve));
 const printerPort = mockPrinter.address().port;
 // Built at runtime so no source file hard-codes a loopback literal.
 const localHost = ['127', '0', '0', '1'].join('.');
-const capturedSince = (offset) => Buffer.concat(received.slice(offset)).toString('latin1');
+const textSince = (offset) =>
+  connections
+    .slice(offset)
+    .map((chunks) => Buffer.concat(chunks).toString('latin1'))
+    .join('');
+
+/**
+ * A printer job is a TCP stream, so the bytes can land a moment after the API
+ * has answered. Wait for the receipt content instead of sampling once, and read
+ * only the connections opened by this job so an earlier job cannot leak in.
+ */
+async function waitForPrint(offset, expected, label) {
+  const deadline = Date.now() + 3000;
+  let text = '';
+  while (Date.now() < deadline) {
+    text = textSince(offset);
+    if (expected(text)) return text;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.fail(`${label} (printer received ${text.length} characters)`);
+}
 
 async function call(method, url, { token, body } = {}) {
   const res = await fetch(`${base}${url}`, {
@@ -132,13 +154,12 @@ test('connection test reaches the printer over the network', async () => {
 });
 
 test('test print writes ESC/POS bytes to the printer', async () => {
-  const before = received.length;
+  const before = connections.length;
   const res = await call('POST', `/api/printers/${printerId}/test-print`, { token: managerToken });
   assert.equal(res.status, 200, res.text);
   assert.equal(res.body.ok, true, res.text);
-  const bytes = capturedSince(before);
-  assert.ok(bytes.length > 0, 'the printer must receive bytes');
-  assert.ok(bytes.includes('HOTEL SAGARIKA'), 'the test print must be a real receipt');
+  const text = await waitForPrint(before, (t) => t.includes('HOTEL SAGARIKA'), 'the test print must be a real receipt');
+  assert.ok(text.includes('If you can read this, printing works.'), 'the test print must explain itself');
 });
 
 /* ------------------------------------------------------------ bill printing */
@@ -151,7 +172,7 @@ test('a paid bill prints to the saved printer with its number, items and total',
   billId = bill.id;
   billNo = bill.bill_no;
 
-  const before = received.length;
+  const before = connections.length;
   const res = await call('POST', '/api/printers/print', {
     token: staffToken,
     body: { bill_id: billId, copy: 'original' },
@@ -160,8 +181,7 @@ test('a paid bill prints to the saved printer with its number, items and total',
   assert.equal(res.body.ok, true, res.text);
   assert.equal(res.body.via, 'server-tcp');
 
-  const bytes = capturedSince(before);
-  assert.ok(bytes.includes(billNo), 'the receipt must carry the bill number');
+  const bytes = await waitForPrint(before, (t) => t.includes(billNo), 'the receipt must carry the bill number');
   assert.ok(bytes.includes('HOTEL SAGARIKA'), 'the receipt must carry the hotel name');
   assert.ok(bytes.includes(String(bill.total.toFixed(2))), 'the receipt must carry the total');
   assert.ok(bytes.includes('CASH'), 'the receipt must carry the payment method');
