@@ -198,6 +198,7 @@ export function buildReceipt(bill, format = {}, opts = {}) {
   if (fmt.show.table) add(padPair('Table', bill?.table_label || 'Counter', width));
   if (fmt.show.cashier) add(padPair('Billed by', bill?.cashier_name || '', width));
   if (fmt.show.status && cancelled) add(padPair('Status', 'CANCELLED', width));
+  if (fmt.show.status && duplicate) add(padPair('Copy', 'DUPLICATE', width));
 
   rule();
 

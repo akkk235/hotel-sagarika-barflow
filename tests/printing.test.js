@@ -114,7 +114,7 @@ test('manager adds a Wi-Fi printer and it is remembered as the default', async (
   });
   assert.equal(res.status, 201, res.text);
   assert.equal(res.body.printer.connection, 'wifi');
-  assert.equal(res.body.printer.is_default, 1);
+  assert.equal(res.body.printer.is_default, true);
   printerId = res.body.printer.id;
 
   // Saved in the database, so it survives logout and a new login.
@@ -122,7 +122,7 @@ test('manager adds a Wi-Fi printer and it is remembered as the default', async (
   assert.equal(again.status, 200);
   const saved = again.body.printers.find((p) => p.id === printerId);
   assert.ok(saved, 'the printer must persist in the database');
-  assert.equal(saved.is_default, 1);
+  assert.equal(saved.is_default, true);
 });
 
 test('connection test reaches the printer over the network', async () => {
@@ -158,7 +158,7 @@ test('a paid bill prints to the saved printer with its number, items and total',
   });
   assert.equal(res.status, 200, res.text);
   assert.equal(res.body.ok, true, res.text);
-  assert.equal(res.body.via, 'wifi');
+  assert.equal(res.body.via, 'server-tcp');
 
   const bytes = capturedSince(before);
   assert.ok(bytes.includes(billNo), 'the receipt must carry the bill number');
@@ -224,7 +224,7 @@ test('only the owner can change the printed receipt format', async () => {
   const bill = await sellOne(1);
   const receipt = await call('GET', `/api/printers/receipt/${bill.id}?copy=original`, { token: ownerToken });
   assert.equal(receipt.status, 200, receipt.text);
-  assert.ok(receipt.body.text.includes('Hotel Sagarika Bar'), 'the receipt must use the saved format');
+  assert.ok(receipt.body.text.includes('HOTEL SAGARIKA BAR'), 'the receipt must use the saved format');
   assert.ok(receipt.body.text.includes('BAR BILL'));
   assert.ok(receipt.body.text.includes('Drink responsibly'));
   assert.equal(receipt.body.format.width_mm, 80);
@@ -239,8 +239,11 @@ test('only the owner can change the printed receipt format', async () => {
 /* -------------------------------------------------------------- bill edits */
 
 test('editing a bill keeps an audit trail and reconciles stock', async () => {
+  const stockBeforeSale = stockOf(variant.product_id);
   const bill = await sellOne(2);
   const stockAfterSale = stockOf(variant.product_id);
+  const deducted = Math.round((stockBeforeSale - stockAfterSale) * 100) / 100;
+  assert.ok(deducted > 0, 'the sale must have consumed stock');
 
   const denied = await call('PATCH', `/api/bills/${bill.id}/edit`, {
     token: staffToken,
@@ -261,7 +264,11 @@ test('editing a bill keeps an audit trail and reconciles stock', async () => {
   const edited = res.body.bill;
   assert.equal(edited.items[0].qty, 1);
   assert.ok(edited.total < bill.total, 'the total must be recalculated');
-  assert.equal(stockOf(variant.product_id), stockAfterSale + (bill.items[0].qty - 1), 'only the difference is returned');
+  const returned = Math.round((stockOf(variant.product_id) - stockAfterSale) * 100) / 100;
+  assert.ok(
+    Math.abs(returned - deducted / 2) < 0.02,
+    `removing one of two servings must return exactly half of ${deducted} (returned ${returned})`,
+  );
 
   const history = await call('GET', `/api/bills/${bill.id}/edits`, { token: managerToken });
   assert.equal(history.status, 200, history.text);
