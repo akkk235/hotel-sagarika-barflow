@@ -279,7 +279,8 @@ test('editing a bill keeps an audit trail and reconciles stock', async () => {
   assert.ok(entry.edited_at, 'the edit must record when it happened');
   const before = typeof entry.before_json === 'string' ? JSON.parse(entry.before_json) : entry.before;
   assert.equal(before.items[0].qty, 2, 'the original lines must be preserved');
-  assert.equal(Number(before.total), Number(bill.total), 'the original total must be preserved');
+  assert.equal(Number(before.bill.total), Number(bill.total), 'the original total must be preserved');
+  assert.equal(before.bill.payment_mode, 'cash', 'the original payment mode must be preserved');
 });
 
 test('an edit needs a reason and the bill history stays readable', async () => {

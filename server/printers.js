@@ -243,13 +243,14 @@ export function sendToNetworkPrinter(printer, buffer, timeoutMs = 6000) {
     socket.once('timeout', () =>
       finish(new HttpError(504, `${printer.ip}:${printer.port} did not respond within ${Math.round(timeoutMs / 1000)} seconds`)),
     );
+    // Resolve only once the writable side has flushed and sent FIN. Destroying
+    // the socket straight after the write callback can reset the connection and
+    // hand the printer a truncated receipt.
+    socket.once('finish', () => finish(null, { ok: true, bytes: buffer.length }));
     socket.connect(Number(printer.port) || 9100, printer.ip, () => {
-      socket.write(buffer, (error) => {
-        if (error) {
-          finish(new HttpError(502, friendlyNetworkError(error, printer)));
-          return;
-        }
-        finish(null, { ok: true, bytes: buffer.length });
+      socket.setNoDelay(true);
+      socket.end(buffer, (error) => {
+        if (error) finish(new HttpError(502, friendlyNetworkError(error, printer)));
       });
     });
   });
