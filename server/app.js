@@ -17,6 +17,8 @@ import lodgingRoutes from './routes/lodging.js';
 import dashboardRoutes from './routes/dashboard.js';
 import dayRoutes from './routes/day.js';
 import settingsRoutes from './routes/settings.js';
+import printerRoutes from './routes/printers.js';
+import { ensurePrintSchema } from './print-schema.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, '..', 'dist');
@@ -28,6 +30,8 @@ ensureRooms();
 // Additive, backed-up upgrade of existing databases (liquor bottle pricing, beer bottle sizes,
 // per-size stock columns). Safe to run on every boot: it only adds missing columns.
 migrateCatalog();
+// Printer connectivity, print jobs and bill-edit history: additive tables only.
+ensurePrintSchema();
 
 export function createApp() {
   const app = express();
@@ -56,6 +60,7 @@ export function createApp() {
   app.use('/api/sync', syncRoutes);
   app.use('/api/admin', adminRoutes);
   app.use('/api/settings', settingsRoutes);
+  app.use('/api/printers', printerRoutes);
 
   app.use('/api', (req, res) => {
     res.status(404).json({ error: `Unknown API route ${req.method} ${req.originalUrl}` });
